@@ -1,0 +1,14 @@
+/teagent
+/repos/
+/state/
+/logs/
+/config/teagent.yaml
+/test/.env.test
+/test/keys/
+/test/logs/
+/test/state/
+/test/repos/
+/config/keys/
+*.swp
+.*.swp
+.*.swo

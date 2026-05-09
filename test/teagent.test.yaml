@@ -1,0 +1,96 @@
+# teagent 测试配置 —— test 组织
+#
+# 用户准备：
+#   1. Gitea 上建组织 `test`
+#   2. 建用户：test-pm / test-sa / test-dev1 / test-dev2 / test-qa
+#   3. test-pm 加 test 组织 Owners team
+#   4. test-sa / test-dev{1,2} / test-qa 加 test 组织 Members
+#   5. 在 Gitea 后台手工建 `test/teagent` 仓 (auto_init=true, main 分支)
+#   6. 给每个用户发 access token (Settings → Applications)
+#      - test-pm:    write:organization, write:repository, write:issue
+#      - test-sa:    write:repository, write:issue
+#      - test-dev*:  write:repository, write:issue
+#      - test-qa:    write:repository, write:issue
+#   7. 把 token 写入 test/.env.test (本目录)
+#   8. 为每个 dev 准备 SSH key：bin/smoke.sh keys 一键生成 + 提示如何贴到 Gitea
+#   9. bin/smoke.sh seed 初始化 meta repo 骨架
+#   10. bin/smoke.sh full 跑全链路
+
+gitea:
+  url: https://ai.rainier.lango-tech.com/gitea
+  ssh_host: ai.rainier.lango-tech.com
+
+meta_repo: test/teagent
+
+managed_repos:
+  # 留空：sandbox 仓由 PM 通过 inbox + create_repo 流程自动建出来
+  # 也可以手工预填一个，例如：
+  # - test/sandbox
+
+pm:
+  auto_create_repo: false        # 默认走 confirm 流程；smoke 流程会模拟用户加 pm-confirm
+  summary_at: "09:30"            # 每日项目报告时间（HH:MM 本地时区）；smoke 时如果想立刻试，
+                                 # 可改为最近的 1-2 分钟后再 ./bin/smoke.sh pm
+  max_release_qa_cycles: 5       # 单 epic 最多自动跑几轮 release-qa；超出 → epic 标 need-human 停轮
+                                 #
+webhook:
+  enabled: true
+  listen: ":7180"
+  path: /webhook
+  secret_env: TEAGENT_WEBHOOK_SECRET
+
+
+notify:
+  type: wecom                    # 留空字符串关闭通知
+  wecom_url_env: TEAGENT_WECOM_URL
+  events:                        # 不写=默认 [inbox_needs_user, escalation]
+    - inbox_needs_user           # PM 提议建仓 / 反问用户
+    - escalation                 # need-human 事件处理后
+    - liveness                   # agent 卡死 / 队列堆积告警
+    - delivered                  # epic 全部 done + release-qa-passed + dev→main release 后
+    # - automerge                # 自动合 PR 后（默认关，避免刷屏）
+    # - summary                  # 周期总结（默认关，6h 一条；要看就开）
+
+llm:
+  claude_bin: claude
+  gemini_bin: gemini
+  cooldown_seconds: 1800
+  timeout_seconds: 1800
+
+agents:
+  - name: test-pm
+    role: pm
+    gitea_user: test-pm
+    gitea_token_env: TEAGENT_TEST_PM_TOKEN
+    llm: claude    # PM 主力是 markdown 总结 + 低频判断，gemini 上下文长便宜；
+                   # 注意：PM 自身 memory 不会被注入到 gemini system prompt，
+                   # 但 PM 本来就被禁止改自己的 memory，没影响
+
+  - name: test-sa
+    role: sa
+    gitea_user: test-sa
+    gitea_token_env: TEAGENT_TEST_SA_TOKEN
+    llm: claude
+
+  - name: test-dev1
+    role: dev
+    gitea_user: test-dev1
+    gitea_token_env: TEAGENT_TEST_DEV1_TOKEN
+    git_ssh_key: keys/test-dev1_ed25519     # 相对路径 → 解析为 test/keys/...；doctor 会自动生成并打印 pubkey
+    git_author: "test-dev1 <test-dev1@teagent.local>"
+    llm: claude
+
+  - name: test-dev2
+    role: dev
+    gitea_user: test-dev2
+    gitea_token_env: TEAGENT_TEST_DEV2_TOKEN
+    git_ssh_key: keys/test-dev2_ed25519
+    git_author: "test-dev2 <test-dev2@teagent.local>"
+    llm: claude
+
+  - name: test-qa
+    role: qa
+    gitea_user: test-qa
+    gitea_token_env: TEAGENT_TEST_QA_TOKEN
+    llm: claude
+    rainier_config: ~/.config/rainier.key

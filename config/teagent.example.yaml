@@ -1,0 +1,97 @@
+# teagent example config
+#
+# Copy to teagent.yaml and adapt. Tokens are read from env vars (gitea_token_env);
+# inject them via systemd EnvironmentFile= or your shell.
+gitea:
+  url: https://ai.rainier.lango-tech.com/gitea
+  ssh_host: ai.rainier.lango-tech.com
+
+meta_repo: AI/teagent      # inbox + memory + dynamic managed-repos.yaml
+
+managed_repos:
+  - AI/test
+  # - AI/VoiceAssistant
+  # AI/teagent is auto-included as the meta repo
+
+pm:
+  auto_create_repo: false       # if false, create_repo proposals need `pm-confirm` label
+  max_memory_rewrites_per_day: 3
+
+llm:
+  claude_bin: claude
+  gemini_bin: gemini
+  cooldown_seconds: 1800
+  timeout_seconds: 1800
+
+pm:
+  auto_create_repo: false
+  summary_at: "09:30"            # 每日项目报告时间（服务器本地时区，HH:MM）；
+                                 # PM 每 15m tick 一次，只在过了这个点且当天还没写过时落一篇
+  max_release_qa_cycles: 5       # 单 epic 最多自动跑几轮 release-qa；超出后 PM 给 epic 打
+                                 # need-human 停止自动续轮（每轮一次完整 QA LLM 调用 + 执行
+                                 # 烧 token 快）。0 = 不限（不推荐）。
+  liveness:
+    # disabled: true             # 一键关掉 liveness 检查
+    heartbeat_factor: 3          # 阈值 = max(agent.interval × factor, heartbeat_min)
+    heartbeat_min: 30m           # 楼板：interval 太小时也至少给 2 个 PM 周期
+    cooldown_stuck: 2h           # cooldown 持续这么久仍未恢复 → 告警
+    ready_dev_max_count: 5       # ready-dev 队列条数
+    ready_dev_max_age: 4h        # ready-dev 最老 issue 龄
+    need_review_max_count: 3
+    need_review_max_age: 2h
+    release_qa_max_count: 3
+    release_qa_max_age: 6h
+
+# Gitea webhook 入站：开启后 issue/PR/comment/push 会立即唤醒相关 agent，
+# 不必等到下一次 tick；下面 agents 的 interval 因此可以拉长（默认 PM 30m / SA 10m
+# / Dev 5m / QA 15m），webhook 丢了由 tick 兜底。secret 必须与 Gitea 那侧 webhook
+# 配置中填的 secret 一致；安装命令：
+#   teagent webhook-install --config <cfg> --url https://host/gitea/webhook
+webhook:
+  enabled: false
+  listen: ":7080"
+  path: /gitea/webhook
+  secret_env: TEAGENT_WEBHOOK_SECRET
+
+notify:
+  type: wecom                    # "" 关闭；"wecom" 启用企业微信群机器人
+  wecom_url_env: TEAGENT_WECOM_URL
+  events:                        # 默认 [inbox_needs_user, escalation]
+    - inbox_needs_user
+    - escalation
+    - liveness                   # PM liveness 告警
+    # - delivered                # epic 全部 done + release-qa-passed + dev→main release 后
+    # - automerge                # 自动合 PR 后（默认关，避免刷屏）
+    # - summary                  # 周期总结（默认关）
+
+agents:
+  - name: pm-1
+    role: pm
+    gitea_user: agent-pm
+    gitea_token_env: TEAGENT_PM1_TOKEN
+    interval: 15m  # 15 分钟 tick：能及时跑 liveness + 自动 merge + 处理 inbox
+    llm: gemini   # PM 偏判断/总结，gemini 性价比更高；编程角色 (sa/dev/qa) 用 claude
+
+  - name: sa-1
+    role: sa
+    gitea_user: agent-sa
+    gitea_token_env: TEAGENT_SA1_TOKEN
+    interval: 2m
+    llm: claude
+
+  - name: dev-1
+    role: dev
+    gitea_user: agent-dev1
+    gitea_token_env: TEAGENT_DEV1_TOKEN
+    git_ssh_key: keys/agent-dev1_ed25519     # 相对路径=配置文件旁；绝对路径或 ~/... 也可
+    git_author: "agent-dev1 <agent-dev1@ai.lango-tech.com>"
+    interval: 1m
+    llm: claude
+
+  - name: qa-1
+    role: qa
+    gitea_user: agent-qa
+    gitea_token_env: TEAGENT_QA1_TOKEN
+    interval: 5m
+    llm: claude
+    rainier_config: ~/.config/rainier.key
